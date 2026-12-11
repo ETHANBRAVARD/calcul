@@ -1,7 +1,7 @@
 'use strict';
 /* Interface : jeu, historique, statistiques, réglages, fiches. */
 
-var APP_NAME = 'Calcul';
+var APP_NAME = 'Calculus';
 var VERSION = '1.0';
 
 // ---------- Stockage ----------
