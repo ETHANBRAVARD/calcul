@@ -1,6 +1,6 @@
 // Mode hors ligne : les fichiers de l'appli sont mis en cache.
 // Changer VERSION à chaque mise à jour pour que les téléphones récupèrent la nouvelle version.
-var VERSION = 'calcul-v11';
+var VERSION = 'calcul-v13';
 var FILES = ['./', 'index.html', 'style.css', 'ops.js', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));

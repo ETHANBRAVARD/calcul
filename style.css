@@ -254,8 +254,9 @@ select.field option { color: #1b1d29; background: #fff; }
 .unlab { display: block; font-size: 12px; font-style: italic; }
 .gs small { font-size: 16px; color: var(--muted); font-weight: 500; }
 /* Partie au clavier du téléphone : question et réponse en haut, le clavier prend le bas */
-.game.sys .gq { -webkit-box-flex: 0; flex: 0 0 auto; justify-content: flex-start; padding-top: 7vh; }
-.ansrow { display: flex; align-items: center; }
+/* L'appli se redimensionne au-dessus du clavier : question et réponse centrées dans l'espace restant */
+.game.sys .gq { -webkit-box-flex: 1; flex: 1 1 auto; justify-content: center; padding-bottom: 3vh; }
+.ansrow { position: relative; display: flex; align-items: center; justify-content: center; }
 input.answer { width: 220px; min-width: 0; outline: none; caret-color: var(--accent); -webkit-appearance: none; appearance: none; }
 input.answer:focus { border-color: var(--accent); }
-.negbtn { width: 52px; height: 52px; margin-left: 10px; border-radius: 16px; background: var(--soft); color: var(--accent); font-size: 26px; font-weight: 600; text-align: center; }
+.negbtn { position: absolute; left: 100%; top: 50%; -webkit-transform: translateY(-50%); transform: translateY(-50%); width: 52px; height: 52px; margin-left: 10px; border-radius: 16px; background: var(--soft); color: var(--accent); font-size: 26px; font-weight: 600; text-align: center; }

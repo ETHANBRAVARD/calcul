@@ -703,15 +703,29 @@ var FICHES = [
 function csvCell(v) { v = String(v === undefined || v === null ? '' : v); return /[",;\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
 function csv(rows) { return rows.map(function (r) { return r.map(csvCell).join(','); }).join('\n') + '\n'; }
 function sorted() { return S.games.slice().sort(function (a, b) { return a.t - b.t; }); }
+// Partage d'un fichier (menu de partage du téléphone), sinon téléchargement.
+// Chrome Android ne partage pas les .json déclarés comme tels : on réessaie en texte brut.
 function shareFile(name, text, type, onOk) {
-  var blob = new Blob([text], { type: type });
+  function download() {
+    try {
+      var blob = new Blob([text], { type: type }), a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+      if (onOk) onOk();
+    } catch (e) { alert('Export impossible : ' + e); }
+  }
+  var files = null;
   try {
-    var file = new File([blob], name, { type: type });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: name }).then(function () { if (onOk) onOk(); }).catch(function () { }); return; }
-  } catch (e) { }
-  if (onOk) onOk();
-  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
-  document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    [type, 'text/plain'].some(function (t) {
+      var f = [new File([text], name, { type: t })];
+      if (navigator.canShare && navigator.canShare({ files: f })) { files = f; return true; }
+      return false;
+    });
+  } catch (e) { files = null; }
+  if (!files) { download(); return; }
+  navigator.share({ files: files, title: name }).then(function () { if (onOk) onOk(); })
+    .catch(function (e) { if (!e || e.name !== 'AbortError') download(); });   // annulé par l'utilisateur : rien
 }
 function fileStem() { return 'calcul_' + (S.profile ? S.profile.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '_' : '') + dayKey(Date.now()); }
 function exportGames() {
