@@ -98,19 +98,21 @@ body.in-game #main { padding: 0; max-width: none; }
 /* ---- Partie ---- */
 .game { height: 100vh; height: -webkit-fill-available; display: flex; flex-direction: column; padding: calc(env(safe-area-inset-top) + 8px) 14px calc(env(safe-area-inset-bottom) + 12px); max-width: 560px; margin: 0 auto; }
 @supports (height: 100dvh) { .game { height: 100dvh; } }
-.game-top { display: flex; align-items: center; }
+.game-top { display: flex; align-items: center; position: fixed; z-index: 3; top: 0; left: 0; right: 0; max-width: 560px; margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 8px) 14px 0; background: var(--bg); }
+.game { padding-top: calc(env(safe-area-inset-top) + 60px) !important; }
 .gname { -webkit-box-flex: 1; flex: 1; color: var(--muted); font-size: 15px; margin-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gclock { font-variant-numeric: tabular-nums; font-size: 20px; margin: 0 16px; color: var(--muted); }
 .gclock.low { color: var(--orange); font-weight: 600; }
 .gscore { font-variant-numeric: tabular-nums; font-size: 26px; font-weight: 700; color: var(--accent); min-width: 40px; text-align: right; margin-right: 4px; }
 .gq { -webkit-box-flex: 1; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.question { font-size: 54px; font-weight: 500; letter-spacing: -0.5px; text-align: center; font-variant-numeric: tabular-nums; }
-.question.long { font-size: 42px; }
-.question.xlong { font-size: 32px; }
+.question { font-size: 64px; font-weight: 500; letter-spacing: -0.5px; text-align: center; font-variant-numeric: tabular-nums; }
+.question.long { font-size: 48px; }
+.question.xlong { font-size: 36px; }
 .hint { color: var(--muted); font-size: 14px; height: 20px; margin: 4px 0 16px; }
 .answer {
   min-width: 200px; max-width: 92%; padding: 10px 22px; border: 2px solid var(--blue-line); border-radius: 18px; background: var(--card);
-  font-size: 44px; font-weight: 600; text-align: center; color: var(--accent); font-variant-numeric: tabular-nums; min-height: 76px; line-height: 52px;
+  font-size: 48px; font-weight: 600; text-align: center; color: var(--accent); font-variant-numeric: tabular-nums; min-height: 76px; line-height: 52px;
 }
 .answer .ph { color: var(--line); }
 .pad {
