@@ -35,6 +35,7 @@ function lsSet(k, v) { localStorage.setItem('cm.' + k, JSON.stringify(v)); }
 var S = {
   tab: 'play', view: 'play', args: null, stack: [],
   games: [], custom: lsGet('presets', []), sel: lsGet('sel', 'zdef'), profile: lsGet('profile', ''), favs: lsGet('favs', ['zdef', 'zdif']),
+  kbd: lsGet('kbd', 'system'),   // 'system' : clavier du téléphone ; 'pad' : pavé de l'appli
   seed: '', statsPid: null, range: '30', histPid: 'all', openDays: {}, sheet: null
 };
 var G = null; // partie en cours
@@ -226,18 +227,21 @@ function renderSheet() {
 
 // ----- Partie -----
 VIEWS.game = function () {
-  return '<div class="game">' +
+  return '<div class="game' + (S.kbd === 'system' ? ' sys' : '') + '">' +
     '<div class="game-top"><button class="icon" data-act="quit" aria-label="Abandonner">' + IC.close + '</button>' +
     '<span class="gname">' + esc(G.preset.short || G.preset.name) + '</span>' +
-    '<span class="gclock" id="clock">' + (G.started ? '' : idleClock()) + '</span><span class="gscore" id="gscore"></span></div>' +
+    '<span class="gclock" id="clock">' + (G.started ? clockText() : idleClock()) + '</span><span class="gscore" id="gscore"></span></div>' +
     (G.started ? '<div class="gq"><div class="question" id="q"></div><div class="hint" id="hint"></div>' +
-    '<div class="answer" id="ans"></div></div>' :
+    (S.kbd === 'system'
+      ? '<div class="ansrow"><input id="ansin" class="answer" type="text" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">' +
+        '<button class="negbtn" data-act="neg" aria-label="Changer le signe">±</button></div>'
+      : '<div class="answer" id="ans"></div>') + '</div>' :
     '<div class="gq"><button class="ready" data-act="go">Prêt ?<small>Touchez pour lancer le chrono</small></button></div>') +
-    '<div class="pad">' +
+    (S.kbd === 'system' ? '</div>' : '<div class="pad">' +
     ['7', '8', '9', '⌫', '4', '5', '6', '1', '2', '3', '−', '0', ','].map(function (k) {
       var cls = k === '⌫' ? ' del' : (k === '0' ? ' zero' : (k === '−' || k === ',' ? ' sym' : ''));
       return '<button class="key' + cls + '" data-key="' + k + '">' + k + '</button>';
-    }).join('') + '</div></div>';
+    }).join('') + '</div></div>');
 };
 function startGame(preset, seed) {
   seed = seed || newSeed();
@@ -247,14 +251,32 @@ function startGame(preset, seed) {
   go('game');
   showClockIdle();
 }
+function clockText() {
+  var el = Date.now() - G.t0;
+  if (G.preset.mode === 'count') return sec(el, 0) + ' s';
+  var s = Math.ceil(Math.max(0, G.preset.duration * 1000 - el) / 1000); return Math.floor(s / 60) + ':' + pad(s % 60);
+}
 function idleClock() { var d = G.preset.duration; return G.preset.mode === 'count' ? '0 s' : Math.floor(d / 60) + ':' + pad(d % 60); }
 function showClockIdle() { var c = $('#clock'); if (c) c.textContent = idleClock(); }
 function beginGame() {
   if (!G || G.started) return;
   G.started = true; G.t0 = G.qt = Date.now();
-  render();
+  render(); focusAnswer();
   G.timer = setInterval(updateClock, 200);
   updateClock();
+}
+function focusAnswer() { var i = $('#ansin'); if (i && document.activeElement !== i) i.focus(); }
+// Saisie au clavier du téléphone : on normalise (virgule, signe −) puis même logique que le pavé.
+function onNativeInput(el) {
+  if (!G || G.done || !G.started) { el.value = ''; return; }
+  var v = el.value.replace(/\./g, ',').replace(/[-–]/g, '−').replace(/[^0-9,−]/g, '');
+  var neg = v.indexOf('−') >= 0; v = v.replace(/−/g, '');
+  var c = v.indexOf(','); if (c >= 0) v = v.slice(0, c + 1) + v.slice(c + 1).replace(/,/g, '');
+  if (v.charAt(0) === ',') v = '0' + v;
+  v = (neg ? '−' : '') + v;
+  if (v.length < G.typed.length) G.bs++;
+  typedChanged(v);
+  el.value = G.typed;
 }
 function stopGame() { if (G) { clearInterval(G.timer); G.done = true; } }
 function updateClock() {
@@ -271,6 +293,7 @@ function renderQ() {
   if (q) { q.textContent = G.cur.q; q.className = 'question' + (G.cur.q.length > 14 ? ' long' : '') + (G.cur.q.length > 20 ? ' xlong' : ''); }
   if (h) h.textContent = G.cur.d ? 'jusqu’à ' + G.cur.d + ' décimale' + (G.cur.d > 1 ? 's' : '') + (G.cur.approx ? ' (arrondi)' : '') : '';
   if (a) a.innerHTML = G.typed ? esc(G.typed) : '<span class="ph">?</span>';
+  var ai = $('#ansin'); if (ai && ai.value !== G.typed) ai.value = G.typed;
   if (sc) sc.textContent = G.preset.mode === 'count' ? G.score + '/' + G.preset.count : G.preset.cap ? G.score + '/' + G.preset.cap : String(G.score);
 }
 function press(k) {
@@ -278,9 +301,13 @@ function press(k) {
   if (G.preset.mode !== 'count' && Date.now() - G.t0 >= G.preset.duration * 1000) { endGame(); return; }
   var t = G.typed;
   if (k === '⌫') { if (t) G.bs++; t = t.slice(0, -1); }
+  else if (k === '±') t = t.charAt(0) === '−' ? t.slice(1) : '−' + t;
   else if (k === '−') t = t.charAt(0) === '−' ? t.slice(1) : '−' + t;
   else if (k === ',') { if (t.indexOf(',') < 0) t += (t === '' || t === '−') ? '0,' : ','; }
   else if (t.replace(/[−,]/g, '').length < 12) t += k;
+  typedChanged(t);
+}
+function typedChanged(t) {
   G.typed = t;
   if (isCorrect(G.cur, t)) {
     var now = Date.now();
@@ -535,6 +562,10 @@ function niceStep(x) {
 // ----- Réglages généraux -----
 VIEWS.settings = function () {
   return header('Réglages', true) +
+    '<div class="card"><h3>Clavier pendant les parties</h3><div class="seg">' +
+      '<button class="chip' + (S.kbd === 'system' ? ' on' : '') + '" data-act="kbd" data-arg="system">Clavier du téléphone</button>' +
+      '<button class="chip' + (S.kbd === 'pad' ? ' on' : '') + '" data-act="kbd" data-arg="pad">Pavé de l’appli</button></div>' +
+      '<p class="note">Le bouton ± à côté de la réponse donne le signe moins (absent du clavier numérique de l’iPhone).</p></div>' +
     '<div class="card"><h3>Profil</h3><p class="note">Nom inscrit dans les exports, pour distinguer vos données de celles de votre partenaire.</p>' +
     '<input id="profile" class="field" type="text" placeholder="ex. Ethan" value="' + esc(S.profile) + '"></div>' +
     '<div class="card"><h3>Exporter</h3>' +
@@ -856,6 +887,8 @@ var ACT = {
   fiche: function (i) { go('fiche', { i: +i }); },
   csvgames: exportGames, csvqs: exportQuestions, backup: exportBackup,
   go: function () { beginGame(); },
+  neg: function () { press('±'); focusAnswer(); },
+  kbd: function (k) { S.kbd = k; lsSet('kbd', k); render(); },
   epreview: function () { refreshPreview(); },
   delimp: function (pid) {
     var ids = S.games.filter(function (g) { return g.imported && g.pid === pid; }).map(function (g) { return g.id; });
@@ -894,6 +927,7 @@ function startAfterResult(pid, seed) {
 }
 
 document.addEventListener('click', function (e) {
+  if (S.view === 'game' && G && G.started && !G.done && S.kbd === 'system' && !(e.target.closest && e.target.closest('[data-act]'))) focusAnswer();
   var el = e.target.closest ? e.target.closest('[data-act]') : null;
   if (!el) return;
   var f = ACT[el.getAttribute('data-act')];
@@ -907,6 +941,7 @@ document.addEventListener('keydown', function (e) {
   if (S.view !== 'game' || !G || G.done) return;
   var k = e.key;
   if (!G.started) { if (k === 'Enter' || k === ' ') { beginGame(); e.preventDefault(); } else if (k === 'Escape') ACT.quit(); return; }
+  if (S.kbd === 'system') { if (k === 'Escape') ACT.quit(); else if (k === 'Enter') e.preventDefault(); return; }
   if (/^[0-9]$/.test(k)) press(k);
   else if (k === ',' || k === '.') press(',');
   else if (k === '-') press('−');
@@ -923,6 +958,7 @@ document.addEventListener('change', function (e) {
   if (S.view === 'edit' && e.target.closest && (e.target.closest('.eop') || e.target.id === 'e-dur' || e.target.id === 'e-count')) refreshPreview();
 });
 document.addEventListener('input', function (e) {
+  if (e.target.id === 'ansin') { onNativeInput(e.target); return; }
   if (e.target.id === 'seed') S.seed = e.target.value.trim();
   if (S.view === 'edit' && e.target.closest && e.target.closest('.eparams')) refreshPreview();
 });
