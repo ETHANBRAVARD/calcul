@@ -129,14 +129,29 @@ function back() {
 }
 function popView() {
   if (S.view === 'game' && G && !G.done && G.started) {
-    if (!confirm('Abandonner la partie ? Elle ne sera pas enregistrée.')) { try { history.pushState({}, ''); } catch (e) { } return; }
-    stopGame();
+    // Retour Android pendant une partie : on reste, et on demande.
+    try { history.pushState({}, ''); } catch (e) { }
+    ask('Abandonner la partie ?\nElle ne sera pas enregistrée.', 'Abandonner', quitNow, true);
+    return;
   }
   if (S.view === 'game' && G && !G.started) stopGame();
   var prev = S.stack.pop();
   if (prev) { S.view = prev.view; S.args = prev.args; render(); }
 }
 window.addEventListener('popstate', popView);
+function removePreset(id, played) {
+  if (played) S.custom.forEach(function (c) { if (c.id === id) c.archived = true; });
+  else S.custom = S.custom.filter(function (c) { return c.id !== id; });
+  lsSet('presets', S.custom);
+  var f = S.favs.indexOf(id); if (f >= 0) { S.favs.splice(f, 1); lsSet('favs', S.favs); }
+  if (S.sel === id) { S.sel = 'zdef'; lsSet('sel', 'zdef'); }
+  back();
+}
+function quitNow() {
+  stopGame(); G = null;
+  var n = S.stack.length; S.stack = []; S.view = 'play'; S.tab = 'play'; render();
+  if (n) try { history.go(-n); } catch (e) { }
+}
 function setTab(t) {
   if (S.stack.length) { var n = S.stack.length; S.stack = []; try { history.go(-n); } catch (e) { } }
   S.tab = t; S.view = t; S.args = null; render(); window.scrollTo(0, 0);
@@ -330,7 +345,7 @@ function endGame() {
     g.last = [G.cur.op, G.cur.q, G.cur.ans, Math.max(0, Date.now() - G.qt), G.bs, G.typed];
   var prevBest = bestOf(p.id);
   S.games.push(g);
-  DB.put(g).catch(function (e) { alert('Enregistrement impossible : ' + e); });
+  DB.put(g).catch(function (e) { info('Enregistrement impossible : ' + e); });
   S.view = 'result'; S.args = { id: g.id, record: prevBest !== null && isBetter(p.id, metric(g), prevBest), first: prevBest === null };
   render();
 }
@@ -537,7 +552,10 @@ function chart(pts, o) {
   var step = niceStep(max / 5), hi = Math.max(step, Math.ceil(max / step) * step);
   function X(i) { return pts.length === 1 ? L + w / 2 : L + i * w / (pts.length - 1); }
   function Y(v) { return T + hgt - v / hi * hgt; }
-  var s = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="g1"/><stop offset="1" class="g2"/></linearGradient></defs>';
+  var data = pts.map(function (p, i) {
+    var lab = p.key.split('-'); return [+X(i).toFixed(1), +Y(p.y).toFixed(1), p.key, lab[2] + '/' + lab[1] + ' · ' + String(Math.round(p.y * 10) / 10).replace('.', ',') + (o.unit || '') + (p.n ? ' · ' + p.n + ' partie' + (p.n > 1 ? 's' : '') : '')];
+  });
+  var s = '<svg class="chart" data-top="' + T + '" data-bot="' + (T + hgt) + '" data-pts="' + esc(JSON.stringify(data)) + '" viewBox="0 0 ' + W + ' ' + H + '"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="g1"/><stop offset="1" class="g2"/></linearGradient></defs>';
   for (var v = 0; v <= hi + 1e-9; v += step) {
     s += '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(v) + '" y2="' + Y(v) + '"/><text class="ax" x="' + (L - 6) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + (Math.round(v * 10) / 10).toString().replace('.', ',') + '</text>';
   }
@@ -546,12 +564,13 @@ function chart(pts, o) {
   s += '<path class="line" d="' + line + '"/>';
   pts.forEach(function (p, i) {
     s += '<circle class="dot" cx="' + X(i).toFixed(1) + '" cy="' + Y(p.y).toFixed(1) + '" r="' + (pts.length > 40 ? 2.5 : 4) + '"/>';
-    s += '<circle class="hit" data-act="dayof" data-arg="' + p.key + '" cx="' + X(i).toFixed(1) + '" cy="' + Y(p.y).toFixed(1) + '" r="12"><title>' + dayLabel(p.key) + ' : ' + (Math.round(p.y * 10) / 10) + '</title></circle>';
   });
+  s += '<line class="cross" x1="0" x2="0" y1="' + T + '" y2="' + (T + hgt) + '" style="display:none"/><circle class="sel" r="6" style="display:none"/>' +
+    '<g class="tip" style="display:none"><rect rx="7" ry="7" height="22"/><text y="15"></text></g>';
   var f = pts[0].key.split('-'), l = pts[pts.length - 1].key.split('-');
   s += '<text class="ax" x="' + L + '" y="' + (H - 6) + '">' + f[2] + '/' + f[1] + '</text>';
   if (pts.length > 1) s += '<text class="ax" x="' + (W - R) + '" y="' + (H - 6) + '" text-anchor="end">' + l[2] + '/' + l[1] + '</text>';
-  return s + '</svg><p class="note">Touchez un point pour voir les parties du jour.</p>';
+  return s + '</svg><div class="chartfoot"><span class="note">Glissez le doigt sur la courbe pour lire chaque jour.</span></div>';
 }
 function niceStep(x) {
   if (x <= 0) return 1;
@@ -699,6 +718,55 @@ var FICHES = [
   } }
 ];
 
+// Lecture d'un graphique au doigt (ou à la souris) : point le plus proche, trait vertical, étiquette.
+function scrub(svg, clientX) {
+  var pts; try { pts = JSON.parse(svg.getAttribute('data-pts')); } catch (e) { return; }
+  if (!pts || !pts.length) return;
+  var r = svg.getBoundingClientRect(), x = (clientX - r.left) / r.width * 340, best = pts[0];
+  pts.forEach(function (p) { if (Math.abs(p[0] - x) < Math.abs(best[0] - x)) best = p; });
+  var cr = svg.querySelector('.cross'), se = svg.querySelector('.sel'), tip = svg.querySelector('.tip');
+  cr.setAttribute('x1', best[0]); cr.setAttribute('x2', best[0]); cr.setAttribute('y1', best[1]); cr.style.display = '';
+  se.setAttribute('cx', best[0]); se.setAttribute('cy', best[1]); se.style.display = '';
+  var tx = tip.querySelector('text'), rc = tip.querySelector('rect');
+  tx.textContent = best[3]; tip.style.display = '';
+  var tw = Math.max(60, tx.getComputedTextLength ? tx.getComputedTextLength() + 16 : best[3].length * 6.5);
+  var left = Math.min(Math.max(best[0] - tw / 2, 2), 338 - tw), top = best[1] - 34 < 0 ? best[1] + 12 : best[1] - 34;
+  rc.setAttribute('width', tw); rc.setAttribute('x', 0); tip.setAttribute('transform', 'translate(' + left.toFixed(1) + ',' + top.toFixed(1) + ')');
+  tx.setAttribute('x', tw / 2); tx.setAttribute('text-anchor', 'middle');
+  var foot = svg.nextElementSibling;
+  if (foot && foot.className === 'chartfoot') foot.innerHTML = '<button class="link" data-act="dayof" data-arg="' + best[2] + '">Voir les parties du ' + dayLabel(best[2]).toLowerCase() + ' →</button>';
+}
+var scrubbing = null;
+document.addEventListener('pointerdown', function (e) {
+  var svg = e.target.closest ? e.target.closest('svg.chart') : null;
+  if (svg) { scrubbing = svg; scrub(svg, e.clientX); }
+});
+document.addEventListener('pointermove', function (e) {
+  var svg = scrubbing || (e.pointerType === 'mouse' && e.target.closest ? e.target.closest('svg.chart') : null);
+  if (svg) scrub(svg, e.clientX);
+});
+document.addEventListener('pointerup', function () { scrubbing = null; });
+document.addEventListener('pointercancel', function () { scrubbing = null; });
+
+// ---------- Fenêtres de dialogue dans le style de l'appli (au lieu de celles du navigateur) ----------
+function dialog(msg, opts) {
+  opts = opts || {};
+  var old = document.getElementById('modal'); if (old) old.remove();
+  var m = document.createElement('div'); m.id = 'modal';
+  m.innerHTML = '<div class="mveil"></div><div class="mbox"><p>' + esc(msg).replace(/\n/g, '<br>') + '</p><div class="mbtns">' +
+    (opts.cancel === false ? '' : '<button class="ghost" data-m="0">' + esc(opts.cancelLabel || 'Annuler') + '</button>') +
+    '<button class="' + (opts.danger ? 'mok danger' : 'mok') + '" data-m="1">' + esc(opts.ok || 'OK') + '</button></div></div>';
+  document.body.appendChild(m);
+  m.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-m]') : null;
+    if (!b && !e.target.classList.contains('mveil')) return;
+    e.stopPropagation(); m.remove();
+    if (b && b.getAttribute('data-m') === '1') { if (opts.onOk) opts.onOk(); } else if (opts.onCancel) opts.onCancel();
+  });
+}
+function ask(msg, ok, onOk, danger) { dialog(msg, { ok: ok, onOk: onOk, danger: danger }); }
+function info(msg) { dialog(msg, { cancel: false }); }
+
 // ---------- Export / import ----------
 function csvCell(v) { v = String(v === undefined || v === null ? '' : v); return /[",;\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
 function csv(rows) { return rows.map(function (r) { return r.map(csvCell).join(','); }).join('\n') + '\n'; }
@@ -713,7 +781,7 @@ function shareFile(name, text, type, onOk) {
       document.body.appendChild(a); a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
       if (onOk) onOk();
-    } catch (e) { alert('Export impossible : ' + e); }
+    } catch (e) { info('Export impossible : ' + e); }
   }
   var files = null;
   try {
@@ -764,8 +832,8 @@ function importBackup(file) {
       var ids = {}; S.custom.forEach(function (p) { ids[p.id] = 1; });
       (d.presets || []).forEach(function (p) { if (p && p.id && !ids[p.id]) S.custom.push(p); });
       lsSet('presets', S.custom);
-      DB.putMany(add).then(function () { S.games = S.games.concat(add); alert(add.length + ' partie(s) importée(s).'); render(); });
-    } catch (e) { alert('Fichier illisible : ' + e.message); }
+      DB.putMany(add).then(function () { S.games = S.games.concat(add); info(add.length + ' partie(s) importée(s).'); render(); });
+    } catch (e) { info('Fichier illisible : ' + e.message); }
   };
   rd.readAsText(file);
 }
@@ -790,7 +858,7 @@ function importScores(file, pid) {
     });
     DB.putMany(add).then(function () {
       S.games = S.games.concat(add);
-      alert(add.length + ' partie(s) importée(s) dans « ' + p.name + ' »' + (bad ? ' ; ' + bad + ' ligne(s) illisible(s) ignorée(s)' : '') + '. (Annulable dans « Scores importés ».)');
+      info(add.length + ' partie(s) importée(s) dans « ' + p.name + ' »' + (bad ? ' ; ' + bad + ' ligne(s) illisible(s) ignorée(s)' : '') + '. (Annulable dans « Scores importés ».)');
       render();
     });
   };
@@ -832,15 +900,14 @@ var ACT = {
     startAfterResult(pid, seed);
   },
   quit: function () {
-    if (G && G.started && !confirm('Abandonner la partie ? Elle ne sera pas enregistrée.')) return;
-    stopGame(); G = null;
-    var n = S.stack.length; S.stack = []; S.view = 'play'; S.tab = 'play'; render();
-    if (n) try { history.go(-n); } catch (e) { }
+    if (G && G.started) { ask('Abandonner la partie ?\nElle ne sera pas enregistrée.', 'Abandonner', quitNow, true); return; }
+    quitNow();
   },
   game: function (id) { go('gamedetail', { id: id }); },
   delgame: function (id) {
-    if (!confirm('Supprimer définitivement cette partie ?')) return;
-    DB.del(id).then(function () { S.games = S.games.filter(function (g) { return g.id !== id; }); back(); });
+    ask('Supprimer définitivement cette partie ?', 'Supprimer', function () {
+      DB.del(id).then(function () { S.games = S.games.filter(function (g) { return g.id !== id; }); back(); });
+    }, true);
   },
   histpid: function (p) { S.histPid = p; render(); },
   histof: function (p) { S.histPid = p; S.sheet = null; setTab('hist'); },
@@ -866,7 +933,7 @@ var ACT = {
   esave: function () {
     readEditor();
     var p = S.args.p;
-    if (!p.ops.length) { alert('Cochez au moins une opération.'); return; }
+    if (!p.ops.length) { info('Cochez au moins une opération.'); return; }
     var i = -1; S.custom.forEach(function (c, j) { if (c.id === p.id) i = j; });
     var old = i >= 0 ? S.custom[i] : null;
     var played = S.games.some(function (g) { return g.pid === p.id; });
@@ -881,17 +948,8 @@ var ACT = {
   },
   edel: function () {
     var id = S.args.p.id, played = S.games.some(function (g) { return g.pid === id; });
-    if (played) {
-      if (!confirm('Retirer ce réglage du menu ? Il est gardé (archivé) avec ses parties et ses statistiques.')) return;
-      S.custom.forEach(function (c) { if (c.id === id) c.archived = true; });
-    } else {
-      if (!confirm('Supprimer ce réglage (jamais joué) ?')) return;
-      S.custom = S.custom.filter(function (c) { return c.id !== id; });
-    }
-    lsSet('presets', S.custom);
-    var f = S.favs.indexOf(id); if (f >= 0) { S.favs.splice(f, 1); lsSet('favs', S.favs); }
-    if (S.sel === id) { S.sel = 'zdef'; lsSet('sel', 'zdef'); }
-    back();
+    ask(played ? 'Retirer ce réglage du menu ?\nIl est gardé (archivé) avec ses parties et ses statistiques.' : 'Supprimer ce réglage (jamais joué) ?',
+      played ? 'Retirer' : 'Supprimer', function () { removePreset(id, played); }, true);
   },
   module: function (m) {
     S.sheet = null;
@@ -906,10 +964,11 @@ var ACT = {
   epreview: function () { refreshPreview(); },
   delimp: function (pid) {
     var ids = S.games.filter(function (g) { return g.imported && g.pid === pid; }).map(function (g) { return g.id; });
-    if (!confirm('Supprimer les ' + ids.length + ' parties importées dans « ' + presetName(pid) + ' » ? Les parties jouées dans l’appli ne sont pas touchées.')) return;
-    DB.tx('readwrite', function (st) { ids.forEach(function (id) { st.delete(id); }); }).then(function () {
-      S.games = S.games.filter(function (g) { return ids.indexOf(g.id) < 0; }); render();
-    });
+    ask('Supprimer les ' + ids.length + ' parties importées dans « ' + presetName(pid) + ' » ?\nLes parties jouées dans l’appli ne sont pas touchées.', 'Supprimer', function () {
+      DB.tx('readwrite', function (st) { ids.forEach(function (id) { st.delete(id); }); }).then(function () {
+        S.games = S.games.filter(function (g) { return ids.indexOf(g.id) < 0; }); render();
+      });
+    }, true);
   },
   slowpreset: function (pid) {
     var gs = S.games.filter(function (g) { return g.pid === pid; }), byOp = {}, seen = {}, items = [];
@@ -925,19 +984,19 @@ var ACT = {
     var p = { id: 'c' + Date.now().toString(36), name: 'Questions lentes · ' + presetShort(pid) + ' · ' + ddmm(Date.now()), short: 'Lentes ' + presetShort(pid),
       group: 'Custom', mode: 'time', duration: 120, ops: [{ op: 'list', p: { items: items } }] };
     S.custom.push(p); lsSet('presets', S.custom); S.sel = p.id; lsSet('sel', p.id);
-    alert('Réglage créé avec ' + items.length + ' questions ; il est sélectionné dans Jouer (groupe Custom).');
+    info('Réglage créé avec ' + items.length + ' questions.\nIl est sélectionné dans Jouer (groupe Custom).');
   },
   wipe: function () {
-    if (!confirm('Effacer TOUTES les parties de cet appareil ?')) return;
-    if (!confirm('Vraiment ? Pensez à exporter une sauvegarde avant.')) return;
-    DB.clear().then(function () { S.games = []; render(); });
+    ask('Effacer TOUTES les parties de cet appareil ?', 'Continuer', function () {
+      ask('Vraiment ? Pensez à exporter une sauvegarde avant.', 'Tout effacer', function () { DB.clear().then(function () { S.games = []; render(); }); }, true);
+    }, true);
   }
 };
 function startAfterResult(pid, seed) {
   var p = presetById(pid);
-  if (!p && !confirm('Ce réglage n’existe plus sur cet appareil : impossible de rejouer cette seed.\nLancer une partie Zetamac défaut à la place ?')) return;
-  S.stack = []; S.view = 'play'; S.tab = 'play';
-  startGame(p || BUILTIN[0], p ? seed : '');
+  function run() { S.stack = []; S.view = 'play'; S.tab = 'play'; startGame(p || BUILTIN[0], p ? seed : ''); }
+  if (!p) { ask('Ce réglage n’existe plus sur cet appareil : impossible de rejouer cette seed.\nLancer une partie Zetamac défaut à la place ?', 'Lancer', run); return; }
+  run();
 }
 
 document.addEventListener('click', function (e) {
@@ -981,7 +1040,7 @@ document.addEventListener('input', function (e) {
 (function init() {
   try { history.replaceState({ d: 0 }, ''); } catch (e) { }
   DB.open().then(DB.all).then(function (gs) { S.games = gs || []; render(); })
-    .catch(function (e) { render(); alert('Stockage indisponible (navigation privée ?) : ' + e); });
+    .catch(function (e) { render(); info('Stockage indisponible (navigation privée ?) : ' + e); });
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () { });
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(function () { });
 })();
