@@ -1,4 +1,4 @@
-# Calculus : entraînement au calcul mental
+# Zetamieux : entraînement au calcul mental
 
 Page web installable (PWA), hors ligne, sans serveur : Pixel (Chrome) et iPhone (Safari).
 Les données restent sur le téléphone (IndexedDB) ; export CSV / JSON dans Réglages (roue dentée).

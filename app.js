@@ -1,7 +1,7 @@
 'use strict';
 /* Interface : jeu, historique, statistiques, réglages, fiches. */
 
-var APP_NAME = 'Calculus';
+var APP_NAME = 'Zetamieux';
 var VERSION = '1.0';
 
 // ---------- Stockage ----------
