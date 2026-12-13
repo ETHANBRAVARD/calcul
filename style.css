@@ -337,3 +337,8 @@ input.answer:focus { border-color: var(--accent); }
 .cdgrid { display: grid; grid-template-columns: 1fr 1fr; grid-gap: 8px; gap: 8px; }
 .cdgrid .ghost { margin: 0; padding: 12px 8px; font-size: 15px; }
 .kv b { text-align: right; margin-left: 12px; }
+/* Glisser pour supprimer (historique) */
+.swipe { position: relative; margin-bottom: 8px; border-radius: 20px; overflow: hidden; }
+.swipe .grow { position: relative; margin-bottom: 0; -webkit-transition: -webkit-transform .2s; transition: transform .2s; touch-action: pan-y; }
+.swdel { position: absolute; top: 0; right: 0; bottom: 0; width: 120px; padding-left: 24px; background: var(--danger); color: #fff; font-weight: 600; border-radius: 20px; text-align: center; }
+.goalchk { margin: 4px 0 6px; }

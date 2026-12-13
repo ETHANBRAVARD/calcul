@@ -36,7 +36,8 @@ var S = {
   tab: 'play', view: 'play', args: null, stack: [],
   games: [], custom: lsGet('presets', []), sel: lsGet('sel', 'zdef'), profile: lsGet('profile', ''), favs: lsGet('favs', ['zdef', 'zdif']),
   kbd: lsGet('kbd', 'system'),
-  goals: lsGet('goals', {}),     // objectif par réglage, dans l'unité de ses stats (score, q/min ou secondes)   // 'system' : clavier du téléphone ; 'pad' : pavé de l'appli
+  goals: lsGet('goals', {}),
+  paceBar: lsGet('paceBar', false),   // barre d'objectif pendant la partie (sinon objectif = graphe + fin de partie)     // objectif par réglage, dans l'unité de ses stats (score, q/min ou secondes)   // 'system' : clavier du téléphone ; 'pad' : pavé de l'appli
   seed: '', statsPid: null, range: '30', histPid: 'all', openDays: {}, sheet: null
 };
 var G = null; // partie en cours
@@ -243,11 +244,11 @@ function renderSheet() {
 
 // ----- Partie -----
 VIEWS.game = function () {
-  return '<div class="game' + (S.kbd === 'system' ? ' sys' : '') + (goalOf(G.preset.id) ? ' withgoal' : '') + '">' +
+  return '<div class="game' + (S.kbd === 'system' ? ' sys' : '') + (S.paceBar && goalOf(G.preset.id) ? ' withgoal' : '') + '">' +
     '<div class="game-top"><button class="icon" data-act="quit" aria-label="Abandonner">' + IC.close + '</button>' +
     '<span class="gname">' + esc(G.preset.short || G.preset.name) + '</span>' +
     '<span class="gclock" id="clock">' + (G.started ? clockText() : idleClock()) + '</span><span class="gscore" id="gscore"></span>' +
-    (goalOf(G.preset.id) ? '<div class="pacewrap"><div class="pace" id="pace"><i></i><b></b></div><span id="pacelab" class="pacelab">objectif ' + fmtMetric(G.preset.id, goalOf(G.preset.id)) + '</span></div>' : '') + '</div>' +
+    (S.paceBar && goalOf(G.preset.id) ? '<div class="pacewrap"><div class="pace" id="pace"><i></i><b></b></div><span id="pacelab" class="pacelab">objectif ' + fmtMetric(G.preset.id, goalOf(G.preset.id)) + '</span></div>' : '') + '</div>' +
     (G.started ? '<div class="gq"><div class="question" id="q"></div><div class="hint" id="hint"></div>' +
     (S.kbd === 'system'
       ? '<div class="ansrow"><input id="ansin" class="answer" type="text" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">' +
@@ -496,8 +497,9 @@ VIEWS.hist = function () {
     h += '<button class="dayhead' + (open ? ' open' : '') + '" data-act="day" data-arg="' + k + '"><span><b>' + dayLabel(k) + '</b><small>' +
       list.length + ' partie' + (list.length > 1 ? 's' : '') + bestTxt + '</small></span>' + IC.chev + '</button>';
     if (open) h += list.map(function (g) {
-      return '<button class="grow" data-act="game" data-arg="' + g.id + '"><span class="gt">' + (g.imported ? 'import' : hhmm(g.t)) + '</span><span class="tag">' +
-        esc(presetShort(g.pid, g.pname)) + '</span><span class="gs">' + gameScoreHtml(g) + '</span></button>';
+      return '<div class="swipe"><button class="swdel" data-act="swdel" data-arg="' + g.id + '">Supprimer</button>' +
+        '<button class="grow" data-act="game" data-arg="' + g.id + '"><span class="gt">' + (g.imported ? 'import' : hhmm(g.t)) + '</span><span class="tag">' +
+        esc(presetShort(g.pid, g.pname)) + '</span><span class="gs">' + gameScoreHtml(g) + '</span></button></div>';
     }).join('');
   });
   return h;
@@ -649,7 +651,8 @@ function niceStep(x) {
 function goalsHtml() {
   var u = usage(), ids = [];
   S.favs.concat(Object.keys(u), Object.keys(S.goals)).forEach(function (id) { if (ids.indexOf(id) < 0 && presetById(id) && !presetById(id).archived) ids.push(id); });
-  return '<div class="card"><h3>Objectifs</h3><p class="note">Ligne rouge sur le graphe, barre de rythme pendant la partie, confettis quand vous l’atteignez. Laissez vide pour aucun objectif.</p>' +
+  return '<div class="card"><h3>Objectifs</h3><p class="note">Ligne rouge sur le graphe et bilan en fin de partie (confettis quand il est atteint). Laissez vide pour aucun objectif.</p>' +
+    '<label class="epchk goalchk"><input type="checkbox" id="pacebar"' + (S.paceBar ? ' checked' : '') + '> Barre d’objectif pendant les parties</label>' +
     ids.map(function (id) {
       var unit = lowerBetter(id) ? 's (temps max)' : isCapPid(id) ? 'q/min' : 'points';
       return '<div class="goalrow"><span>' + esc(presetShort(id)) + '</span><input class="field goalin" type="text" inputmode="decimal" data-pid="' + id + '" value="' + (goalOf(id) ? String(goalOf(id)).replace('.', ',') : '') + '" placeholder="—"><small>' + unit + '</small></div>';
@@ -815,6 +818,33 @@ function scrub(svg, clientX) {
   var foot = svg.nextElementSibling;
   if (foot && foot.className === 'chartfoot') foot.innerHTML = '<button class="link" data-act="dayof" data-arg="' + best[2] + '">Voir les parties du ' + dayLabel(best[2]).toLowerCase() + ' →</button>';
 }
+// Historique : glisser une partie vers la gauche fait apparaître « Supprimer ».
+var sw = null;
+function closeSwipes(except) {
+  [].forEach.call(document.querySelectorAll('.swipe.open'), function (el) { if (el !== except) { el.className = 'swipe'; el.lastChild.style.transform = ''; } });
+}
+document.addEventListener('touchstart', function (e) {
+  var row = e.target.closest ? e.target.closest('.swipe') : null;
+  if (!row || e.target.closest('.swdel')) { if (!row) closeSwipes(); return; }
+  closeSwipes(row);
+  sw = { row: row, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, dir: null, base: row.className.indexOf('open') >= 0 ? -96 : 0 };
+}, { passive: true });
+document.addEventListener('touchmove', function (e) {
+  if (!sw) return;
+  var dx = e.touches[0].clientX - sw.x, dy = e.touches[0].clientY - sw.y;
+  if (!sw.dir && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) sw.dir = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
+  if (sw.dir !== 'h') return;
+  sw.dx = dx; var x = Math.max(-120, Math.min(0, sw.base + dx));
+  sw.row.lastChild.style.transition = 'none'; sw.row.lastChild.style.transform = 'translateX(' + x + 'px)';
+}, { passive: true });
+document.addEventListener('touchend', function () {
+  if (!sw) return;
+  var r = sw.row, fg = r.lastChild, open = sw.dir === 'h' ? sw.base + sw.dx < -48 : sw.base < 0;
+  fg.style.transition = ''; fg.style.transform = open ? 'translateX(-96px)' : '';
+  r.className = open ? 'swipe open' : 'swipe';
+  if (sw.dir === 'h') { r.setAttribute('data-moved', '1'); setTimeout(function () { r.removeAttribute('data-moved'); }, 350); }
+  sw = null;
+});
 var scrubbing = null;
 document.addEventListener('pointerdown', function (e) {
   var svg = e.target.closest ? e.target.closest('svg.chart') : null;
@@ -1001,6 +1031,11 @@ var ACT = {
       DB.del(id).then(function () { S.games = S.games.filter(function (g) { return g.id !== id; }); back(); });
     }, true);
   },
+  swdel: function (id) {
+    ask('Supprimer définitivement cette partie ?', 'Supprimer', function () {
+      DB.del(id).then(function () { S.games = S.games.filter(function (g) { return g.id !== id; }); render(); });
+    }, true);
+  },
   histpid: function (p) { S.histPid = p; render(); },
   histof: function (p) { S.histPid = p; S.sheet = null; setTab('hist'); },
   day: function (k) {
@@ -1095,6 +1130,8 @@ document.addEventListener('click', function (e) {
   if (S.view === 'game' && G && G.started && !G.done && S.kbd === 'system' && !(e.target.closest && e.target.closest('[data-act]'))) focusAnswer();
   var el = e.target.closest ? e.target.closest('[data-act]') : null;
   if (!el) return;
+  var srow = el.closest('.swipe');
+  if (srow && el.className.indexOf('swdel') < 0 && (srow.hasAttribute('data-moved') || srow.className.indexOf('open') >= 0)) { e.preventDefault(); closeSwipes(); return; }
   var f = ACT[el.getAttribute('data-act')];
   if (f) { e.preventDefault(); f(el.getAttribute('data-arg'), el); }
 });
@@ -1116,6 +1153,7 @@ document.addEventListener('keydown', function (e) {
   e.preventDefault();
 });
 document.addEventListener('change', function (e) {
+  if (e.target.id === 'pacebar') { S.paceBar = e.target.checked; lsSet('paceBar', S.paceBar); }
   if (e.target.id === 'profile') { S.profile = e.target.value.trim(); lsSet('profile', S.profile); }
   if (e.target.classList && e.target.classList.contains('goalin')) {
     var gv = parseFloat(e.target.value.replace(',', '.')), gp = e.target.getAttribute('data-pid');
