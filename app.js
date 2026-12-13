@@ -35,7 +35,8 @@ function lsSet(k, v) { localStorage.setItem('cm.' + k, JSON.stringify(v)); }
 var S = {
   tab: 'play', view: 'play', args: null, stack: [],
   games: [], custom: lsGet('presets', []), sel: lsGet('sel', 'zdef'), profile: lsGet('profile', ''), favs: lsGet('favs', ['zdef', 'zdif']),
-  kbd: lsGet('kbd', 'system'),   // 'system' : clavier du téléphone ; 'pad' : pavé de l'appli
+  kbd: lsGet('kbd', 'system'),
+  goals: lsGet('goals', {}),     // objectif par réglage, dans l'unité de ses stats (score, q/min ou secondes)   // 'system' : clavier du téléphone ; 'pad' : pavé de l'appli
   seed: '', statsPid: null, range: '30', histPid: 'all', openDays: {}, sheet: null
 };
 var G = null; // partie en cours
@@ -224,7 +225,7 @@ function menuHtml(mode) {
 
 // ----- Modules (petit livre) -----
 function bookHtml() {
-  var mods = [['Calcul mental', 'calc', true], ['Astuces', 'tips', true], ['Mémoire', 'mem', true], ['Optiver (QCM)', '', false], ['Probas', '', false], ['Code', '', false], ['Machine learning', '', false]];
+  var mods = [['Calcul mental', 'calc', true], ['Astuces', 'tips', true], ['Mémoire', 'mem', true], ['Optiver (QCM)', '', false], ['Probas', 'probas', true], ['Code', 'code', true], ['Machine learning', '', false]];
   return '<div class="sheet-head"><h2>Modules</h2><button class="icon" data-act="closesheet">' + IC.close + '</button></div>' +
     mods.map(function (m) {
       return m[2] ? '<button class="mod" data-act="module" data-arg="' + m[1] + '">' + m[0] + '</button>'
@@ -242,10 +243,11 @@ function renderSheet() {
 
 // ----- Partie -----
 VIEWS.game = function () {
-  return '<div class="game' + (S.kbd === 'system' ? ' sys' : '') + '">' +
+  return '<div class="game' + (S.kbd === 'system' ? ' sys' : '') + (goalOf(G.preset.id) ? ' withgoal' : '') + '">' +
     '<div class="game-top"><button class="icon" data-act="quit" aria-label="Abandonner">' + IC.close + '</button>' +
     '<span class="gname">' + esc(G.preset.short || G.preset.name) + '</span>' +
-    '<span class="gclock" id="clock">' + (G.started ? clockText() : idleClock()) + '</span><span class="gscore" id="gscore"></span></div>' +
+    '<span class="gclock" id="clock">' + (G.started ? clockText() : idleClock()) + '</span><span class="gscore" id="gscore"></span>' +
+    (goalOf(G.preset.id) ? '<div class="pacewrap"><div class="pace" id="pace"><i></i><b></b></div><span id="pacelab" class="pacelab">objectif ' + fmtMetric(G.preset.id, goalOf(G.preset.id)) + '</span></div>' : '') + '</div>' +
     (G.started ? '<div class="gq"><div class="question" id="q"></div><div class="hint" id="hint"></div>' +
     (S.kbd === 'system'
       ? '<div class="ansrow"><input id="ansin" class="answer" type="text" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">' +
@@ -297,9 +299,10 @@ function stopGame() { if (G) { clearInterval(G.timer); G.done = true; } }
 function updateClock() {
   if (!G || G.done) return;
   var el = Date.now() - G.t0, c = $('#clock');
-  if (G.preset.mode === 'count') { if (c) c.textContent = sec(el, 0) + ' s'; return; }
+  if (G.preset.mode === 'count') { if (c) c.textContent = sec(el, 0) + ' s'; updatePace(); return; }
   var left = Math.max(0, G.preset.duration * 1000 - el), s = Math.ceil(left / 1000);
   if (c) { c.textContent = Math.floor(s / 60) + ':' + pad(s % 60); c.className = 'gclock' + (s <= 10 ? ' low' : ''); }
+  updatePace();
   if (left <= 0) endGame();
 }
 function renderQ() {
@@ -343,11 +346,51 @@ function endGame() {
   // Question affichée à la fin du temps, sans réponse : gardée à part (hors stats), avec la saisie en cours.
   if (G.cur && !(p.mode === 'count' && G.score >= p.count) && !(p.cap && G.score >= p.cap))
     g.last = [G.cur.op, G.cur.q, G.cur.ans, Math.max(0, Date.now() - G.qt), G.bs, G.typed];
-  var prevBest = bestOf(p.id);
+  var prevBest = bestOf(p.id), prevSeed = seedBest(p.id, G.seed), goal = goalOf(p.id), m = metric(g);
   S.games.push(g);
   DB.put(g).catch(function (e) { info('Enregistrement impossible : ' + e); });
-  S.view = 'result'; S.args = { id: g.id, record: prevBest !== null && isBetter(p.id, metric(g), prevBest), first: prevBest === null };
+  S.view = 'result'; S.args = { id: g.id, record: prevBest !== null && isBetter(p.id, m, prevBest), first: prevBest === null,
+    goal: goal, goalHit: goal > 0 && reached(p.id, m, goal), prevSeed: prevSeed, seedRec: prevSeed !== null && isBetter(p.id, m, prevSeed) };
   render();
+  var a = S.args;
+  if (a.record || a.goalHit || a.seedRec) celebrate(a.record);
+}
+// ---------- Objectifs, records de seed, effets ----------
+function goalOf(pid) { var v = S.goals[pid]; return v > 0 ? v : 0; }
+function reached(pid, v, goal) { return lowerBetter(pid) ? v <= goal : v >= goal; }
+// Score qu'il faudrait avoir à l'instant el (ms) pour finir pile sur l'objectif.
+function paceTarget(p, el) {
+  var goal = goalOf(p.id); if (!goal) return null;
+  if (p.mode === 'count') return p.count * el / (goal * 1000);
+  if (p.cap) return Math.min(p.cap, goal * el / 60000);
+  return goal * el / (p.duration * 1000);
+}
+function updatePace() {
+  var bar = $('#pace'); if (!bar || !G || !G.started) return;
+  var el = Date.now() - G.t0, t = paceTarget(G.preset, el); if (t === null) return;
+  var p = G.preset, full = p.mode === 'count' ? p.count : p.cap ? p.cap : goalOf(p.id);
+  var d = G.score - t, lab = $('#pacelab');
+  bar.firstChild.style.width = Math.min(100, 100 * G.score / full) + '%';
+  bar.lastChild.style.left = Math.min(100, 100 * t / full) + '%';
+  bar.className = 'pace ' + (d >= 0 ? 'ahead' : 'behind');
+  if (lab) lab.textContent = el < 3000 ? 'objectif ' + fmtMetric(p.id, goalOf(p.id)) : (d >= 0 ? '+' : '−') + String(Math.abs(Math.round(d * 10) / 10)).replace('.', ',') + ' vs objectif';
+}
+function seedBest(pid, seed, exceptId) {
+  var b = null;
+  S.games.forEach(function (g) { if (g.pid === pid && g.seed === seed && g.id !== exceptId && !g.imported) { var m = metric(g); if (b === null || isBetter(pid, m, b)) b = m; } });
+  return b;
+}
+// Effet de fête : confettis (sans dépendance), vibration sur Android.
+function celebrate(big) {
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var box = document.createElement('div'); box.className = 'confetti';
+  var cols = ['#2f5bd3', '#f26b1d', '#22c55e', '#f5b400', '#8b5cf6'], n = big ? 90 : 45, h = '';
+  for (var i = 0; i < n; i++) {
+    h += '<i style="left:' + (Math.random() * 100).toFixed(1) + '%;background:' + cols[i % cols.length] + ';animation-delay:' + (Math.random() * 0.5).toFixed(2) + 's;animation-duration:' + (1.6 + Math.random() * 1.4).toFixed(2) + 's;-webkit-transform:rotate(' + Math.round(Math.random() * 360) + 'deg)"></i>';
+  }
+  box.innerHTML = h; document.body.appendChild(box);
+  setTimeout(function () { box.remove(); }, 3600);
+  try { if (navigator.vibrate) navigator.vibrate(big ? [60, 50, 60, 50, 140] : [50, 40, 90]); } catch (e) { }
 }
 function bestOf(pid) {
   var gs = S.games.filter(function (g) { return g.pid === pid; });
@@ -368,12 +411,28 @@ VIEWS.result = function () {
     '<div class="rsub">' + (capOf(g) ? (g.score >= capOf(g) ? g.score + ' questions en ' + mmss(g.el) : g.score + ' / ' + capOf(g) + ' questions') + ' · ' + fmtMetric(g.pid, qpm(g)) + '<br>' : '') +
       esc(g.pname) + (S.args.record ? ' · <b class="rec">record</b>' : '') + '</div>' +
     '<div class="rseed">seed ' + esc(g.seed) + ' · ' + corrText(g.qs) + '</div>' +
+    resultGoals(g) +
     opBars(g.qs, true) +
     '<div class="btncol"><button class="start" data-act="again">Rejouer</button>' +
     '<button class="ghost" data-act="sameseed" data-arg="' + esc(g.seed) + '">Rejouer la même seed</button>' +
     '<button class="ghost" data-act="game" data-arg="' + g.id + '">Détail de la partie</button>' +
     '<button class="ghost" data-act="tab" data-arg="play">Accueil</button></div></div>';
 };
+
+function resultGoals(g) {
+  var a = S.args, m = metric(g), h = '';
+  if (a.goal) {
+    var lb = lowerBetter(g.pid), r = lb ? a.goal / m : m / a.goal;
+    h += '<div class="gbox' + (a.goalHit ? ' hit' : '') + '"><div class="gline"><span>' + (a.goalHit ? 'Objectif atteint' : 'Objectif') + '</span><b>' +
+      fmtMetric(g.pid, m) + ' / ' + fmtMetric(g.pid, a.goal) + '</b></div>' +
+      '<div class="gbar"><i style="width:' + Math.min(100, Math.round(100 * r)) + '%"></i></div>' +
+      (a.goalHit ? '' : '<div class="gmiss">Encore ' + fmtMetric(g.pid, Math.abs(a.goal - m)) + (lb ? ' de trop' : '') + '</div>') + '</div>';
+  }
+  if (a.prevSeed !== null && a.prevSeed !== undefined)
+    h += '<div class="gbox' + (a.seedRec ? ' hit' : '') + '"><div class="gline"><span>' + (a.seedRec ? 'Record battu sur cette seed' : 'Record sur cette seed') + '</span><b>' +
+      fmtMetric(g.pid, a.prevSeed) + '</b></div></div>';
+  return h;
+}
 
 // Barres de temps moyen par opération (qs = liste de [op, q, ans, ms]).
 function opStats(qs) {
@@ -493,7 +552,7 @@ VIEWS.stats = function () {
     '<div class="smallcard"><b>' + (qs.length ? sec(med) + ' s' : '—') + '</b><span>Temps médian</span></div></div>' +
     opBars(qs, false, pid) + (withBs.length ? '<p class="note" style="margin:-8px 4px 16px">Corrections (⌫) : ' + Math.round(100 * nBs / withBs.length) + ' % des questions en ont au moins une.</p>' : '') + (nImp ? '<p class="note" style="margin:-8px 4px 16px">' + nImp + ' partie' + (nImp > 1 ? 's importées' : ' importée') + ' : comptée' + (nImp > 1 ? 's' : '') + ' dans les scores, pas dans les temps par opération.</p>' : '') +
     '<div class="card"><div class="chead"><h3>' + (lb ? 'Temps moyen par jour' : isCapPid(pid) ? 'Questions par minute (moyenne par jour)' : 'Score moyen par jour') + '</h3>' + trendHtml(gs, metric, lb) + '</div>' +
-    rangeChips() + chart(dailySeries(gs, metric, S.range), { lb: lb, unit: lb ? ' s' : '' }) + '</div>' +
+    rangeChips() + chart(dailySeries(gs, metric, S.range), { lb: lb, unit: lb ? ' s' : '', goal: goalOf(pid) }) + goalDays(gs, pid) + '</div>' +
     '<div class="card"><h3>Dernières parties</h3>' + gs.slice(-5).reverse().map(function (g) {
       return '<button class="grow flat" data-act="game" data-arg="' + g.id + '"><span class="gt">' + dayLabel(dayKey(g.t)) + (g.imported ? '' : ' ' + hhmm(g.t)) + '</span><span class="gs">' + fmtMetric(pid, metric(g)) + '</span></button>';
     }).join('') + '<button class="link" data-act="histof" data-arg="' + pid + '">Tout l’historique de cette catégorie</button></div>' +
@@ -548,7 +607,7 @@ VIEWS.op = function () {
 function chart(pts, o) {
   if (!pts.length) return '<p class="note">Aucune partie sur cette période.</p>';
   var W = 340, H = 210, L = 30, R = 10, T = 12, B = 24, w = W - L - R, hgt = H - T - B;
-  var max = Math.max.apply(null, pts.map(function (p) { return p.y; }));
+  var max = Math.max.apply(null, pts.map(function (p) { return p.y; }).concat(o.goal ? [o.goal * 1.05] : []));
   var step = niceStep(max / 5), hi = Math.max(step, Math.ceil(max / step) * step);
   function X(i) { return pts.length === 1 ? L + w / 2 : L + i * w / (pts.length - 1); }
   function Y(v) { return T + hgt - v / hi * hgt; }
@@ -561,6 +620,8 @@ function chart(pts, o) {
   }
   var line = pts.map(function (p, i) { return (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(p.y).toFixed(1); }).join(' ');
   if (pts.length > 1) s += '<path class="area" d="' + line + ' L' + X(pts.length - 1).toFixed(1) + ' ' + Y(0) + ' L' + X(0).toFixed(1) + ' ' + Y(0) + ' Z"/>';
+  if (o.goal) s += '<line class="goal" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(o.goal).toFixed(1) + '" y2="' + Y(o.goal).toFixed(1) + '"/>' +
+    '<text class="goallab" x="' + (L + 4) + '" y="' + (Y(o.goal) + 14).toFixed(1) + '">objectif ' + String(o.goal).replace('.', ',') + '</text>';
   s += '<path class="line" d="' + line + '"/>';
   pts.forEach(function (p, i) {
     s += '<circle class="dot" cx="' + X(i).toFixed(1) + '" cy="' + Y(p.y).toFixed(1) + '" r="' + (pts.length > 40 ? 2.5 : 4) + '"/>';
@@ -572,10 +633,27 @@ function chart(pts, o) {
   if (pts.length > 1) s += '<text class="ax" x="' + (W - R) + '" y="' + (H - 6) + '" text-anchor="end">' + l[2] + '/' + l[1] + '</text>';
   return s + '</svg><div class="chartfoot"><span class="note">Glissez le doigt sur la courbe pour lire chaque jour.</span></div>';
 }
+// Jours où la moyenne du jour atteint l'objectif, sur la période affichée.
+function goalDays(gs, pid) {
+  var goal = goalOf(pid); if (!goal) return '';
+  var pts = dailySeries(gs, metric, S.range); if (!pts.length) return '';
+  var ok = pts.filter(function (p) { return reached(pid, p.y, goal); }).length, best = gs.filter(function (g) { return reached(pid, metric(g), goal); }).length;
+  return '<p class="note">Objectif atteint en moyenne ' + ok + ' jour' + (ok > 1 ? 's' : '') + ' sur ' + pts.length + ' · ' + best + ' partie' + (best > 1 ? 's' : '') + ' au-dessus au total.</p>';
+}
 function niceStep(x) {
   if (x <= 0) return 1;
   var e = Math.pow(10, Math.floor(Math.log(x) / Math.LN10)), f = x / e;
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * e;
+}
+
+function goalsHtml() {
+  var u = usage(), ids = [];
+  S.favs.concat(Object.keys(u), Object.keys(S.goals)).forEach(function (id) { if (ids.indexOf(id) < 0 && presetById(id) && !presetById(id).archived) ids.push(id); });
+  return '<div class="card"><h3>Objectifs</h3><p class="note">Ligne rouge sur le graphe, barre de rythme pendant la partie, confettis quand vous l’atteignez. Laissez vide pour aucun objectif.</p>' +
+    ids.map(function (id) {
+      var unit = lowerBetter(id) ? 's (temps max)' : isCapPid(id) ? 'q/min' : 'points';
+      return '<div class="goalrow"><span>' + esc(presetShort(id)) + '</span><input class="field goalin" type="text" inputmode="decimal" data-pid="' + id + '" value="' + (goalOf(id) ? String(goalOf(id)).replace('.', ',') : '') + '" placeholder="—"><small>' + unit + '</small></div>';
+    }).join('') + '</div>';
 }
 
 // ----- Réglages généraux -----
@@ -585,6 +663,7 @@ VIEWS.settings = function () {
       '<button class="chip' + (S.kbd === 'system' ? ' on' : '') + '" data-act="kbd" data-arg="system">Clavier du téléphone</button>' +
       '<button class="chip' + (S.kbd === 'pad' ? ' on' : '') + '" data-act="kbd" data-arg="pad">Pavé de l’appli</button></div>' +
       '<p class="note">Le bouton ± à côté de la réponse donne le signe moins (absent du clavier numérique de l’iPhone).</p></div>' +
+    goalsHtml() +
     '<div class="card"><h3>Profil</h3><p class="note">Nom inscrit dans les exports, pour distinguer vos données de celles de votre partenaire.</p>' +
     '<input id="profile" class="field" type="text" placeholder="ex. Ethan" value="' + esc(S.profile) + '"></div>' +
     '<div class="card"><h3>Exporter</h3>' +
@@ -818,7 +897,7 @@ function importsHtml() {
 function backupAge() { var t = lsGet('lastBackup', 0); return t ? Math.floor((Date.now() - t) / 864e5) : null; }
 function backupText() { var a = backupAge(); return a === null ? 'jamais' : a === 0 ? 'aujourd’hui' : a === 1 ? 'hier' : 'il y a ' + a + ' jours'; }
 function exportBackup() {
-  shareFile(fileStem() + '_sauvegarde.json', JSON.stringify({ app: 'calcul', v: 1, profile: S.profile, presets: S.custom, games: sorted() }), 'application/json',
+  shareFile(fileStem() + '_sauvegarde.json', JSON.stringify({ app: 'calcul', v: 1, profile: S.profile, presets: S.custom, goals: S.goals, games: sorted(), probas: (typeof PB !== 'undefined' ? PB.log : []), code: (typeof CD !== 'undefined' ? CD.log : []) }), 'application/json',
     function () { lsSet('lastBackup', Date.now()); if (S.view === 'settings') render(); });
 }
 function importBackup(file) {
@@ -832,7 +911,20 @@ function importBackup(file) {
       var ids = {}; S.custom.forEach(function (p) { ids[p.id] = 1; });
       (d.presets || []).forEach(function (p) { if (p && p.id && !ids[p.id]) S.custom.push(p); });
       lsSet('presets', S.custom);
-      DB.putMany(add).then(function () { S.games = S.games.concat(add); info(add.length + ' partie(s) importée(s).'); render(); });
+      if (d.goals) { Object.keys(d.goals).forEach(function (k) { if (!(k in S.goals)) S.goals[k] = d.goals[k]; }); lsSet('goals', S.goals); }
+      var np = 0;
+      if (Array.isArray(d.probas) && typeof PB !== 'undefined') {
+        var seenT = {}; PB.log.forEach(function (x) { seenT[x.t + '|' + (x.id || x.ref)] = 1; });
+        d.probas.forEach(function (x) { if (x && x.t && !seenT[x.t + '|' + (x.id || x.ref)]) { PB.log.push(x); np++; } });
+        PB.log.sort(function (a, b) { return a.t - b.t; }); pbSave();
+      }
+      var nc = 0;
+      if (Array.isArray(d.code) && typeof CD !== 'undefined') {
+        var seenC = {}; CD.log.forEach(function (x) { seenC[x.t + '|' + x.id] = 1; });
+        d.code.forEach(function (x) { if (x && x.t && !seenC[x.t + '|' + x.id]) { CD.log.push(x); nc++; } });
+        CD.log.sort(function (a, b) { return a.t - b.t; }); cdSave();
+      }
+      DB.putMany(add).then(function () { S.games = S.games.concat(add); info(add.length + ' partie(s) importée(s)' + (np ? ', ' + np + ' tentative(s) de probas' : '') + (nc ? ', ' + nc + ' tentative(s) de code' : '') + '.'); render(); });
     } catch (e) { info('Fichier illisible : ' + e.message); }
   };
   rd.readAsText(file);
@@ -1025,6 +1117,11 @@ document.addEventListener('keydown', function (e) {
 });
 document.addEventListener('change', function (e) {
   if (e.target.id === 'profile') { S.profile = e.target.value.trim(); lsSet('profile', S.profile); }
+  if (e.target.classList && e.target.classList.contains('goalin')) {
+    var gv = parseFloat(e.target.value.replace(',', '.')), gp = e.target.getAttribute('data-pid');
+    if (gv > 0) S.goals[gp] = gv; else delete S.goals[gp];
+    lsSet('goals', S.goals);
+  }
   if (e.target.id === 'restore' && e.target.files[0]) importBackup(e.target.files[0]);
   if (e.target.id === 'impcsv' && e.target.files[0]) importScores(e.target.files[0], $('#imp-pid').value);
   if (e.target.matches && e.target.matches('.echk input')) e.target.closest('.eop').className = 'eop' + (e.target.checked ? ' on' : '');
